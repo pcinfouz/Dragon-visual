@@ -1,0 +1,79 @@
+name: Build DragonVisual JAR
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (masalan: v1.0-src)"
+        required: true
+        default: "v1.0-src"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download split ZIPs from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release_zips
+          gh release download "${{ inputs.release_tag }}" \
+            --repo "${{ github.repository }}" \
+            --pattern "DragonVisual_part*.zip" \
+            --dir release_zips
+          ls -lh release_zips
+
+      - name: Merge parts into repository
+        run: |
+          mkdir -p extracted
+          for z in release_zips/DragonVisual_part*.zip; do
+            echo "Extracting $z..."
+            unzip -qo "$z" -d extracted
+          done
+
+          # Agar ZIP ichida src/main/java/assets/... bo'lsa, resources/assets ga ko'chiramiz
+          if [ -d "extracted/src/main/java/assets" ]; then
+            mkdir -p src/main/resources
+            cp -r extracted/src/main/java/assets/. src/main/resources/assets/
+            rm -rf extracted/src/main/java/assets
+          fi
+
+          # Qolgan src/main/* fayl va papkalarni (ru/, meteordevelopment/, com/, META-INF/, json) birlashtiramiz
+          if [ -d "extracted/src/main" ]; then
+            cp -r extracted/src/main/. src/main/
+          fi
+
+          # Agar noto'g'ri joyga tushgan src/main/src/main bo'lsa, tozalaymiz
+          rm -rf src/main/src/main
+
+          echo "Checking src/main structure:"
+          ls -la src/main
+          ls -la src/main/java || true
+          ls -la src/main/resources || true
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Grant gradlew permission
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          fi
+
+      - name: Build Fabric mod JAR
+        run: |
+          ./gradlew build --no-daemon --stacktrace
+
+      - name: Upload built JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: DragonVisual-Fabric-1.21.11
+          path: build/libs/*.jar
+          if-no-files-found: error
